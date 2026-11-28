@@ -141,7 +141,7 @@ usr generate tests/data/drugs-3d.sdf -o drugs.csv
 usr search tests/data/drugs-3d.sdf drugs.csv --top 2
 ```
 
-```
+```csv
 Query,QueryConformer,Title,Conformer,Score
 aspirin,0,aspirin,0,1.0
 aspirin,0,caffeine,0,0.925632279199018
@@ -175,7 +175,7 @@ usrcat generate tests/data/drugs-3d.sdf -o drugs-usrcat.csv
 usrcat search tests/data/drugs-3d.sdf drugs-usrcat.csv --top 2 --weights 1,0.25,0.25,1,1
 ```
 
-```
+```csv
 Query,QueryConformer,Title,Conformer,Score
 aspirin,0,aspirin,0,1.0
 aspirin,0,paracetamol,0,0.30767735402205054
@@ -262,7 +262,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-```
+```text
 ibuprofen    0.848
 diazepam     0.647
 paracetamol  0.611

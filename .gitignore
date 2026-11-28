@@ -1,0 +1,15 @@
+# Build artefacts
+/target/
+
+# Coverage reports (cargo llvm-cov)
+lcov.info
+/coverage/
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+*~
+
+# Python caches from tools/make_reference.py
+__pycache__/

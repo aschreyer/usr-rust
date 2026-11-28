@@ -1,0 +1,72 @@
+[package]
+name = "usr"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Ultrafast Shape Recognition (USR and USRCAT): molecular shape moments and similarity search"
+license = "MIT"
+authors = ["Adrian Schreyer"]
+repository = "https://github.com/aschreyer/usr-rust"
+documentation = "https://docs.rs/usr"
+readme = "README.md"
+keywords = ["cheminformatics", "molecular-shape", "virtual-screening", "usrcat", "similarity"]
+categories = ["science", "command-line-utilities"]
+# The published package holds the library, the binaries and the small test data;
+# the 2.6 MB ChEMBL file and the reference fixtures stay in the repository.
+include = [
+    "/src/**/*.rs",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/README.md",
+    "/LICENSE",
+    "/CITATION.cff",
+]
+
+[features]
+default = ["cosmolkit"]
+# The chemistry adapter: SD files, SMARTS atom typing and molecule-level moments.
+cosmolkit = ["dep:cosmolkit", "dep:flate2"]
+# The `usr` and `usrcat` command lines.
+cli = ["cosmolkit", "dep:clap", "dep:env_logger"]
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"], optional = true }
+cosmolkit = { version = "0.6", default-features = false, features = ["core", "search"], optional = true }
+csv = "1.4.0"
+env_logger = { version = "0.11.12", default-features = false, features = ["auto-color"], optional = true }
+flate2 = { version = "1.1.11", optional = true }
+log = "0.4.35"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+cosmolkit = { version = "0.6", default-features = false, features = ["core", "search", "conformer"] }
+flate2 = "1.1.11"
+predicates = "3.1.4"
+rand = "0.10.4"
+rstest = "0.29.0"
+tempfile = "3.27.0"
+
+[[bin]]
+name = "usr"
+path = "src/bin/usr.rs"
+required-features = ["cli"]
+
+[[bin]]
+name = "usrcat"
+path = "src/bin/usrcat.rs"
+required-features = ["cli"]
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Counts become f64 for means: `len as f64` is exact below 2^53 atoms or rows.
+cast_precision_loss = "allow"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

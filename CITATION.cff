@@ -1,0 +1,57 @@
+cff-version: 1.2.0
+message: >-
+  If you use this software, please cite the method it implements, given under
+  preferred-citation, and for USRCAT the article under references.
+type: software
+title: "usr: Ultrafast Shape Recognition in Rust"
+abstract: >-
+  A Rust implementation of Ultrafast Shape Recognition (USR) and of USRCAT,
+  USR with CREDO atom types, on top of the cosmolkit cheminformatics toolkit.
+  USR describes the shape of a 3D conformer with 12 moments of its atomic
+  distance distributions and compares shapes without aligning them; USRCAT
+  adds 48 moments of its hydrophobic, aromatic, hydrogen-bond acceptor and
+  donor atoms. The crate calculates the moments from SD files, cosmolkit
+  molecules or plain coordinates and screens a database of moments against
+  query molecules, from Rust or the `usr` and `usrcat` command lines.
+authors:
+  - family-names: Schreyer
+    given-names: Adrian
+license: MIT
+version: 0.1.0
+repository-code: "https://github.com/aschreyer/usr-rust"
+url: "https://crates.io/crates/usr"
+keywords:
+  - cheminformatics
+  - molecular shape
+  - ultrafast shape recognition
+  - usrcat
+  - virtual screening
+  - rust
+preferred-citation:
+  type: article
+  title: Ultrafast shape recognition to search compound databases for similar molecular shapes
+  authors:
+    - family-names: Ballester
+      given-names: Pedro J.
+    - family-names: Richards
+      given-names: W. Graham
+  journal: Journal of Computational Chemistry
+  volume: 28
+  issue: 10
+  start: 1711
+  end: 1723
+  year: 2007
+  doi: 10.1002/jcc.20681
+references:
+  - type: article
+    title: "USRCAT: real-time ultrafast shape recognition with pharmacophoric constraints"
+    authors:
+      - family-names: Schreyer
+        given-names: Adrian M.
+      - family-names: Blundell
+        given-names: Tom
+    journal: Journal of Cheminformatics
+    volume: 4
+    start: 27
+    year: 2012
+    doi: 10.1186/1758-2946-4-27

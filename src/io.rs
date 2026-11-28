@@ -217,13 +217,13 @@ impl<'a> LineCounter<'a> {
     }
 
     /// Return the line, from 1, of the record that the `csv` crate places at `offset`.
+    ///
+    /// The `csv` crate reports a record's offset before the line endings, and blank
+    /// lines, that precede it, so those are skipped first.
     #[expect(
         clippy::naive_bytecount,
         reason = "moments CSVs are small; a SIMD byte counter is not worth a dependency"
     )]
-    ///
-    /// The `csv` crate reports a record's offset before the line endings, and blank
-    /// lines, that precede it, so those are skipped first.
     fn locate(&mut self, offset: u64) -> u64 {
         let mut offset =
             usize::try_from(offset).map_or(self.text.len(), |o| o.min(self.text.len()));

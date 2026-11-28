@@ -1,0 +1,69 @@
+name: Publish
+
+# A `v*` tag publishes the version in Cargo.toml, which the tag must name.
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml  # zizmor: ignore[self-repository] -- the form every runner accepts
+    permissions:
+      contents: read
+
+  # crates.io trusted publishing: crates.io must list this repository, this
+  # workflow and the `crates-io` environment as a trusted publisher of `usr`. The
+  # crate must exist first, so the first version is published by hand. No token is
+  # stored: crates-io-auth-action exchanges the job's OIDC token for one that
+  # expires within the hour.
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/usr
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No cache: a restored cache entry could reach the published crate.
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc  # master
+        with:
+          toolchain: stable
+
+      - name: Check that the tag names the version in Cargo.toml
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[0].version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::the tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
+            exit 1
+          fi
+
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9  # v1.0.6
+        id: auth
+
+      - name: Publish to crates.io
+        run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  # The GitHub release for the tag, with notes generated from the merged pull
+  # requests and grouped as .github/release.yml says. Only after crates.io accepted
+  # the crate, so a release never names a version that cargo cannot install.
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes

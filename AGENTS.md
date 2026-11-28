@@ -21,6 +21,8 @@ cargo package --locked                                   # the crate as publishe
 - **Features:** `cosmolkit` (default) holds `chem` and `molecule`; `cli` holds the
   binaries. Code that needs chemistry is behind `#[cfg(feature = "cosmolkit")]`,
   and the core must build and test without it.
+- **Dependabot ignores `rust-version`.** An update that needs a newer Rust fails the
+  MSRV test job; hold that dependency back or raise `rust-version` on purpose.
 - **Reference fixtures** in `tests/data/reference` come from the Python package:
   `uv run --project ../usr python tools/make_reference.py`. Regenerate them only on
   purpose, and say why in the commit.
@@ -89,7 +91,9 @@ cargo package --locked                                   # the crate as publishe
 - **One error enum**, `error::Error` with `thiserror`, `#[non_exhaustive]`;
   variants carry the offending values; messages are the Python package's words.
 - **Validate before work.** A function that returns an iterator checks its
-  arguments when called: `Result<impl Iterator>`.
+  arguments when called: `Result<impl Iterator>`. An iterator that can fail part-way
+  yields `Result` items (`read_molecules`); never turn such an error into a warning
+  and a short result.
 - `unsafe` is forbidden. Every public item has a doc comment (`missing_docs`).
 
 ## Doc comments and comments

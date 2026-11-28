@@ -116,7 +116,10 @@ pub fn write_moment_table(table: &MomentTable, writer: impl io::Write) -> Result
 /// Read a moment table from CSV, as [`write_moment_table`] writes it.
 ///
 /// The width of the table is the number of moments the header names. Fields may be
-/// surrounded by spaces; a moment may be `nan` or `inf`.
+/// surrounded by spaces; a moment may be `nan` or `inf`. Two details differ from the
+/// Python package: blank lines are skipped, as the `csv` crate skips them, where
+/// Python reports a row of 0 fields; and a conformer id must be non-negative, as an
+/// id is a `usize`.
 ///
 /// # Errors
 ///
@@ -124,7 +127,8 @@ pub fn write_moment_table(table: &MomentTable, writer: impl io::Write) -> Result
 /// multiple of 12; [`Error::FieldCount`] if a row has the wrong number of fields;
 /// [`Error::InvalidField`] if a conformer id is not a non-negative integer or a
 /// moment is not a number; [`Error::Csv`] or [`Error::Io`] if the input cannot be
-/// read as CSV. Each row error names its line.
+/// read as CSV or UTF-8 text. Each row error names its line, counted in the input
+/// whatever its line endings.
 ///
 /// # Examples
 ///
@@ -138,11 +142,16 @@ pub fn write_moment_table(table: &MomentTable, writer: impl io::Write) -> Result
 /// assert!(table.rows().next().unwrap().moments[11].is_nan());
 /// # Ok::<(), usr::Error>(())
 /// ```
-pub fn read_moment_table(reader: impl io::Read) -> Result<MomentTable> {
+pub fn read_moment_table(mut reader: impl io::Read) -> Result<MomentTable> {
+    // Read whole, so that a row's line can be counted from its byte offset: the `csv`
+    // crate's own line numbers are off by one in files with CRLF line endings.
+    let mut text = String::new();
+    reader.read_to_string(&mut text)?;
+    let mut lines = LineCounter::new(&text);
     let mut csv = csv::ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)
-        .from_reader(reader);
+        .from_reader(text.as_bytes());
     let mut records = csv.records();
     let header = records.next().transpose()?.unwrap_or_default();
     let num_moments = header.len().saturating_sub(2);
@@ -158,7 +167,7 @@ pub fn read_moment_table(reader: impl io::Read) -> Result<MomentTable> {
     let mut moments = Vec::with_capacity(num_moments);
     for record in records {
         let record = record?;
-        let line = record.position().map_or(0, csv::Position::line);
+        let line = lines.locate(record.position().map_or(0, csv::Position::byte));
         if record.len() != header.len() {
             return Err(Error::FieldCount {
                 line,
@@ -189,6 +198,46 @@ pub fn read_moment_table(reader: impl io::Read) -> Result<MomentTable> {
     }
 
     Ok(table)
+}
+
+/// Counts the lines of a text up to a byte offset, for offsets that only increase.
+struct LineCounter<'a> {
+    text: &'a [u8],
+    byte: usize,
+    line: u64,
+}
+
+impl<'a> LineCounter<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text: text.as_bytes(),
+            byte: 0,
+            line: 1,
+        }
+    }
+
+    /// Return the line, from 1, of the record that the `csv` crate places at `offset`.
+    #[expect(
+        clippy::naive_bytecount,
+        reason = "moments CSVs are small; a SIMD byte counter is not worth a dependency"
+    )]
+    ///
+    /// The `csv` crate reports a record's offset before the line endings, and blank
+    /// lines, that precede it, so those are skipped first.
+    fn locate(&mut self, offset: u64) -> u64 {
+        let mut offset =
+            usize::try_from(offset).map_or(self.text.len(), |o| o.min(self.text.len()));
+        while matches!(self.text.get(offset), Some(b'\r' | b'\n')) {
+            offset += 1;
+        }
+        let newlines = self.text[self.byte..offset]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count();
+        self.line += newlines as u64;
+        self.byte = offset;
+        self.line
+    }
 }
 
 /// Write search results as CSV, one row per hit, in the order given, and return the

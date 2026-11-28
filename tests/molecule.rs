@@ -61,7 +61,8 @@ fn make_aspirin_conformers() -> Molecule {
 fn read_drugs() -> Vec<Molecule> {
     read_molecules(common::locate_data("drugs-3d.sdf"), false)
         .unwrap()
-        .collect()
+        .collect::<Result<_, _>>()
+        .unwrap()
 }
 
 /// Return the coordinates of every conformer of `mol`.

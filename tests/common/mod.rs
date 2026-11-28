@@ -53,6 +53,18 @@ pub fn write_sdf_with_a_bad_record(dir: &std::path::Path) -> PathBuf {
     path
 }
 
+/// Write `drugs-3d.sdf` gzipped and cut in the middle of the stream into `dir`, and
+/// return its path.
+pub fn write_truncated_gzip(dir: &std::path::Path) -> PathBuf {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let text = std::fs::read(locate_data("drugs-3d.sdf")).unwrap();
+    std::io::Write::write_all(&mut encoder, &text).unwrap();
+    let bytes = encoder.finish().unwrap();
+    let path = dir.join("truncated.sdf.gz");
+    std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+    path
+}
+
 /// Assert that `actual` and `expected` agree element by element to within
 /// `abs + rel * |expected|`, as `numpy.testing.assert_allclose` does. NaN equals NaN.
 #[track_caller]

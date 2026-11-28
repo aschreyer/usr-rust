@@ -54,7 +54,8 @@ pub struct Hit<'a> {
     /// The conformer id of the database row.
     pub conformer: usize,
     /// The similarity of the two rows, in the interval `(0, 1]`, or NaN where either
-    /// has an undefined moment.
+    /// has an undefined moment. `==` on hits compares it as an `f64`, so a hit with a
+    /// NaN score is not equal to itself.
     pub score: f64,
 }
 
@@ -102,13 +103,10 @@ pub fn screen<'a>(
         });
     }
     let weights = match options.weights {
-        Some(weights) if weights.len() * crate::moments::NUM_MOMENTS != width => {
-            return Err(Error::WeightCount {
-                expected: width / crate::moments::NUM_MOMENTS,
-                actual: weights.len(),
-            });
+        Some(weights) => {
+            weights.check_width(width)?;
+            weights
         }
-        Some(weights) => weights,
         None => Weights::uniform(width)?,
     };
     let top = options.top.map_or(usize::MAX, NonZeroUsize::get);

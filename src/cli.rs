@@ -388,18 +388,21 @@ fn write_output(
     out: Option<&Path>,
     write: impl FnOnce(&mut dyn Write) -> crate::Result<()>,
 ) -> Result<(), CliError> {
-    let mut writer: BufWriter<Box<dyn Write>> = match out {
-        Some(path) => {
-            let file = File::create(path).map_err(|source| CliError::Output {
-                path: path.to_owned(),
-                source,
-            })?;
-            BufWriter::new(Box::new(file))
-        }
-        None => BufWriter::new(Box::new(io::stdout().lock())),
+    let Some(path) = out else {
+        let mut writer = BufWriter::new(io::stdout().lock());
+        write(&mut writer)?;
+        // An error here stays a library I/O error, so a closed pipe is recognised.
+        return Ok(writer.flush().map_err(crate::Error::from)?);
     };
-    write(&mut writer)?;
-    writer.flush().map_err(crate::Error::from)?;
+    let name_path = |source| CliError::Output {
+        path: path.to_owned(),
+        source,
+    };
+    let mut writer = BufWriter::new(File::create(path).map_err(name_path)?);
+    match write(&mut writer) {
+        Err(crate::Error::Io(source)) => return Err(name_path(source)),
+        result => result?,
+    }
 
-    Ok(())
+    writer.flush().map_err(name_path)
 }

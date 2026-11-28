@@ -106,18 +106,13 @@ struct CentralMoments {
 }
 
 impl CentralMoments {
-    /// Return the central moments of the distances of `atoms` to `point`.
-    fn calc(atoms: impl Iterator<Item = Point> + Clone, point: &Point) -> Self {
-        let mut count = 0.0;
-        let mut sum = 0.0;
-        for atom in atoms.clone() {
-            sum += calc_distance(&atom, point);
-            count += 1.0;
-        }
-        let mean = sum / count;
+    /// Return the mean and the central moments of `distances`, which are not empty.
+    fn calc(distances: &[f64]) -> Self {
+        let count = distances.len() as f64;
+        let mean = distances.iter().sum::<f64>() / count;
         let (mut second, mut third) = (0.0, 0.0);
-        for atom in atoms {
-            let deviation = calc_distance(&atom, point) - mean;
+        for distance in distances {
+            let deviation = distance - mean;
             second += deviation * deviation;
             third += deviation * deviation * deviation;
         }
@@ -162,8 +157,13 @@ impl CentralMoments {
 
 /// Return the USR moments of all atoms of a conformer with at least one atom.
 fn calc_shape_block(coords: &[Point], points: [Point; 4]) -> [f64; NUM_MOMENTS] {
-    let triples =
-        points.map(|point| CentralMoments::calc(coords.iter().copied(), &point).to_shape_moments());
+    let triples = points.map(|point| {
+        let distances: Vec<f64> = coords
+            .iter()
+            .map(|atom| calc_distance(atom, &point))
+            .collect();
+        CentralMoments::calc(&distances).to_shape_moments()
+    });
 
     flatten_block(triples)
 }
@@ -178,8 +178,11 @@ fn calc_feature_block(
         return [0.0; NUM_MOMENTS];
     }
     let triples = points.map(|point| {
-        let atoms = subset.iter().map(|&index| coords[index]);
-        CentralMoments::calc(atoms, &point).to_feature_moments()
+        let distances: Vec<f64> = subset
+            .iter()
+            .map(|&index| calc_distance(&coords[index], &point))
+            .collect();
+        CentralMoments::calc(&distances).to_feature_moments()
     });
 
     flatten_block(triples)
@@ -374,6 +377,9 @@ impl AtomSubsets {
 ///
 /// The moments are stored in one flat, row-major `Vec<f64>`, the usual layout of a
 /// dense two-dimensional array in Rust; [`rows`](Self::rows) slices it.
+///
+/// `==` compares moments as `f64`, so a table that holds a NaN moment is not equal to
+/// itself.
 ///
 /// # Examples
 ///

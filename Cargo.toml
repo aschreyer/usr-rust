@@ -74,3 +74,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 [[example]]
 name = "screen"
 required-features = ["cosmolkit"]
+
+[[example]]
+name = "coordinates"

@@ -156,7 +156,7 @@ pub(crate) fn chemistry_error(
 ) -> Error {
     Error::Chemistry {
         context,
-        source: Box::new(error),
+        reason: Box::new(error),
     }
 }
 
@@ -209,8 +209,9 @@ fn remove_hydrogens_keeping_indices(mol: &Molecule) -> Result<(Molecule, Vec<usi
 /// coordinates do; without, they are those of `mol` without its hydrogen atoms, whose
 /// coordinates `molecule::get_usrcat_moments` uses.
 ///
-/// Returns, for each type in turn, the sorted 0-based indices of the atoms in any
-/// match.
+/// Returns, for each type in turn, the 0-based indices of the atoms in any match,
+/// sorted by their index in the heavy-atom graph: with `explicit_h` and hydrogen atoms
+/// that are not last, the mapped indices need not be in ascending order.
 ///
 /// # Errors
 ///

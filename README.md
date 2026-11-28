@@ -279,19 +279,36 @@ embedding places naproxen's atoms differently from RDKit's; the moments of the s
 SD file agree.
 
 Without chemistry (`default-features = false`), moments come from coordinates you
-bring, and atom subsets of your own replace the SMARTS types:
+bring, and atom subsets of your own replace the SMARTS types
+([`examples/coordinates.rs`](examples/coordinates.rs),
+`cargo run --example coordinates --no-default-features`):
 
 ```rust
 use usr::moments::{AtomSubsets, calc_usr_moments, calc_usrcat_moments};
 use usr::similarity::calc_usr_sim;
 
-let line = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]];
-let usr = calc_usr_moments(&line)?;                       // [f64; 12]
-let subsets = AtomSubsets::new(vec![vec![0], vec![2, 3]], line.len())?;
-let usrcat = calc_usrcat_moments(&line, &subsets)?;      // 36 moments
-assert_eq!(usrcat[..12], usr);
-assert_eq!(calc_usr_sim(&usr, &usr)?, 1.0);
+fn main() -> Result<(), usr::Error> {
+    let line = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [3.0, 0.0, 0.0],
+    ];
+    let usr = calc_usr_moments(&line)?; // [f64; 12]
+
+    // Atom subsets of your own replace the SMARTS types: one block of 12 each.
+    let subsets = AtomSubsets::new(vec![vec![0], vec![2, 3]], line.len())?;
+    let usrcat = calc_usrcat_moments(&line, &subsets)?; // 36 moments
+    assert_eq!(usrcat[..12], usr);
+
+    println!("{usr:?}");
+    println!("self-similarity {}", calc_usr_sim(&usr, &usr)?);
+    Ok(())
+}
 ```
+
+`read_molecules` yields `Result<Molecule>`: a file that stops being readable part-way,
+such as a truncated gzip file, ends in an error rather than a short table.
 
 | Module | Holds |
 |---|---|

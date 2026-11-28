@@ -6,6 +6,10 @@ the same sentences; parametrised tests use `rstest` cases. A test that checks a 
 the Rust types make unnecessary is not ported, and the reason is given. The Python
 doctests are the doc examples of the same items (`cargo test --doc`).
 
+Two behaviours of `read_moment_table` differ from the Python package on purpose, as
+its doc comment says: blank lines are skipped rather than reported as rows of 0
+fields, and a negative conformer id is refused, as ids are `usize`.
+
 New tests without a Python counterpart are marked "New in the port" in their doc
 comments; `tests/reference.rs` compares with the Python package's own output.
 

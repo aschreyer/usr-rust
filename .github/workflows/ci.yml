@@ -48,8 +48,10 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
   # docs.rs builds with nightly and `--cfg docsrs`, which labels feature-gated items.
+  # Nightly is unpinned, so a nightly regression warns here rather than failing CI.
   docs-rs:
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

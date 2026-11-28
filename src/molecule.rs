@@ -11,14 +11,16 @@
 //!
 //! - **Options struct instead of keyword arguments.** [`MomentOptions`] implements
 //!   `Default`, so a caller names only what differs:
-//!   `MomentOptions { explicit_h: true, ..Default::default() }`.
+//!   `MomentOptions { explicit_h: true, ..Default::default() }`. It is not
+//!   `#[non_exhaustive]`, which would forbid exactly that syntax outside this crate;
+//!   adding a field is then a breaking change, acceptable before 1.0.
 //! - **[`Typing`] instead of two optional arguments.** The Python function takes
 //!   `subsets=` or `smarts=` and refuses both at once at run time; an `enum` with one
 //!   variant per choice makes "both" impossible to write.
 //! - **Generic inputs.** The table functions take any `IntoIterator` whose items
-//!   borrow as a [`Molecule`] (`Borrow<Molecule>`), so a `Vec<Molecule>`, a slice of
-//!   references or the lazy iterator of [`read_molecules`] all work, and each molecule
-//!   is read once.
+//!   implement [`IntoMolecule`]: a `Vec<Molecule>`, an array of references, or the
+//!   lazy, fallible iterator of [`read_molecules`], whose error items stop the table.
+//!   Each molecule is read once.
 //! - **`Result<impl Iterator>` for reading.** [`read_molecules`] checks the path and
 //!   opens the file when called, so those errors surface at once; records are read
 //!   lazily. A plain file and a gzipped one are different reader types, so both are
@@ -30,14 +32,15 @@
 use std::borrow::{Borrow, Cow};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::iter::FusedIterator;
+use std::path::{Path, PathBuf};
 
 use cosmolkit::{Molecule, PropertyValue, SdfCoordinateMode, SdfReadParams, SdfRecordStream};
 
 use crate::chem::{
     AtomTypes, get_pharmacophore_subsets, get_usrcat_atom_types, has_hydrogens, remove_hydrogens,
 };
-use crate::error::{Error, Result};
+use crate::error::{BoxedError, Error, Result};
 use crate::moments::{
     AtomSubsets, MomentTable, NUM_MOMENTS, calc_usr_moments, calc_usrcat_moments,
 };
@@ -49,8 +52,52 @@ pub struct MomentOptions {
     /// which removes them first. Atom types ignore explicit hydrogen atoms either way.
     pub explicit_h: bool,
     /// The molecule property, such as an SD data field, that holds the name of a
-    /// molecule. Default `None`, the title line of an SD record.
+    /// molecule. Default `None`, the title line of an SD record, which the Python
+    /// package calls `_Name`: cosmolkit keeps the title apart from the properties and
+    /// reserves keys that start with `_`, so `Some("_Name")` finds nothing.
     pub title_tag: Option<String>,
+}
+
+/// An item the table functions take: a [`Molecule`], a reference to one, or a
+/// `Result<Molecule>` as [`read_molecules`] yields it.
+///
+/// A trait rather than a plain `Borrow<Molecule>` bound so that one signature accepts
+/// both a `Vec` of molecules and the fallible iterator of an SD file; an error item
+/// stops the table with that error.
+pub trait IntoMolecule {
+    /// The molecule, owned or borrowed.
+    type Molecule: Borrow<Molecule>;
+
+    /// Return the molecule, or the error that stands in its place.
+    ///
+    /// # Errors
+    ///
+    /// The error of a `Result` item.
+    fn into_molecule(self) -> Result<Self::Molecule>;
+}
+
+impl IntoMolecule for Molecule {
+    type Molecule = Self;
+
+    fn into_molecule(self) -> Result<Self> {
+        Ok(self)
+    }
+}
+
+impl<'a> IntoMolecule for &'a Molecule {
+    type Molecule = &'a Molecule;
+
+    fn into_molecule(self) -> Result<Self> {
+        Ok(self)
+    }
+}
+
+impl IntoMolecule for Result<Molecule> {
+    type Molecule = Molecule;
+
+    fn into_molecule(self) -> Result<Molecule> {
+        self
+    }
 }
 
 /// How [`get_usrcat_moments`] finds the atoms of each block after the first.
@@ -219,7 +266,7 @@ pub fn get_usrcat_moments(
 pub fn get_usr_moment_table<I>(mols: I, options: &MomentOptions) -> Result<MomentTable>
 where
     I: IntoIterator,
-    I::Item: Borrow<Molecule>,
+    I::Item: IntoMolecule,
 {
     build_moment_table(mols, options, "USR", NUM_MOMENTS, |mol| {
         get_usr_moments(mol, options.explicit_h)
@@ -267,7 +314,7 @@ pub fn get_usrcat_moment_table<I>(
 ) -> Result<MomentTable>
 where
     I: IntoIterator,
-    I::Item: Borrow<Molecule>,
+    I::Item: IntoMolecule,
 {
     let width = NUM_MOMENTS * (1 + types.len());
     build_moment_table(mols, options, "USRCAT", width, |mol| {
@@ -288,12 +335,13 @@ fn build_moment_table<I, R>(
 ) -> Result<MomentTable>
 where
     I: IntoIterator,
-    I::Item: Borrow<Molecule>,
+    I::Item: IntoMolecule,
     R: AsRef<[f64]>,
 {
     let mut table = MomentTable::new(width)?;
-    for (number, mol) in (1..).zip(mols) {
-        let mol = mol.borrow();
+    for (number, item) in (1..).zip(mols) {
+        let owned = item.into_molecule()?;
+        let mol = owned.borrow();
         let title = get_title(mol, options.title_tag.as_deref(), number);
         if mol.num_atoms() == 0 {
             log::warn!("skipped molecule {number} ({title}): it has no atoms");
@@ -353,6 +401,11 @@ fn convert_property_to_text(value: &PropertyValue) -> Option<String> {
 /// that cosmolkit cannot read is skipped, and a warning names its position in the
 /// file.
 ///
+/// The iterator yields `Result<Molecule>`: if the file itself stops being readable, as
+/// a truncated gzip file does, it yields one [`Error::UnreadableFile`] and ends. The
+/// table functions take these items as they are and return the error, so a cut-short
+/// file never passes for a short one.
+///
 /// # Errors
 ///
 /// [`Error::NoSuchFile`] if `path` is not a file, [`Error::NotSdFile`] if its name does
@@ -365,7 +418,7 @@ fn convert_property_to_text(value: &PropertyValue) -> Option<String> {
 /// use usr::molecule::read_molecules;
 ///
 /// for mol in read_molecules("library.sdf.gz", true)? {
-///     println!("{} atoms", mol.num_atoms());
+///     println!("{} atoms", mol?.num_atoms());
 /// }
 /// # Ok::<(), usr::Error>(())
 /// ```
@@ -376,7 +429,7 @@ fn convert_property_to_text(value: &PropertyValue) -> Option<String> {
 pub fn read_molecules(
     path: impl AsRef<Path>,
     remove_hs: bool,
-) -> Result<impl Iterator<Item = Molecule>> {
+) -> Result<impl Iterator<Item = Result<Molecule>>> {
     let path = path.as_ref();
     if !path.is_file() {
         return Err(Error::NoSuchFile {
@@ -415,7 +468,7 @@ pub fn read_molecules(
 
     Ok(MoleculeRecords {
         records: SdfRecordStream::with_params(reader, params),
-        path: path.display().to_string(),
+        path: path.to_owned(),
         is_done: false,
     })
 }
@@ -423,6 +476,9 @@ pub fn read_molecules(
 /// Return `mol` with a 3D conformer: as it is if it has one, else with its 2D layout
 /// at z = 0, as RDKit reads a 2D record; a record without coordinates has a 2D layout
 /// of zeros.
+///
+/// The clone of a 3D molecule is cheap, a reference count: cosmolkit 0.6 shares a
+/// molecule's state behind an `Arc` and lends a record's molecule only by reference.
 fn lift_to_3d(mol: &Molecule) -> Result<Molecule, cosmolkit::OperationError> {
     match mol.coordinates_2d() {
         Some(layout) if mol.conformers_3d().is_empty() => {
@@ -435,37 +491,39 @@ fn lift_to_3d(mol: &Molecule) -> Result<Molecule, cosmolkit::OperationError> {
 /// The molecules of an SD file; see [`read_molecules`].
 struct MoleculeRecords<R> {
     records: SdfRecordStream<R>,
-    path: String,
+    path: PathBuf,
     is_done: bool,
 }
 
 impl<R: BufRead> Iterator for MoleculeRecords<R> {
-    type Item = Molecule;
+    type Item = Result<Molecule>;
 
-    fn next(&mut self) -> Option<Molecule> {
+    fn next(&mut self) -> Option<Result<Molecule>> {
         while !self.is_done {
             let consumed = self.records.records_consumed();
-            let error: Box<dyn std::error::Error> = match self.records.next_record() {
+            let reason: BoxedError = match self.records.next_record() {
                 Ok(None) => break,
-                Ok(Some(record)) => match record.molecule() {
-                    Ok(mol) => match lift_to_3d(mol) {
-                        Ok(mol) => return Some(mol),
-                        Err(error) => error.into(),
-                    },
+                Ok(Some(record)) => match record.molecule().map(lift_to_3d) {
+                    Ok(Ok(mol)) => return Some(Ok(mol)),
+                    Ok(Err(error)) => error.into(),
                     Err(error) => error.into(),
                 },
-                Err(error) => Box::new(error),
+                Err(error) => error.into(),
             };
             let number = self.records.records_consumed();
             if number == consumed {
-                // No record was consumed, as when the file itself cannot be read:
-                // stop rather than fail on the same bytes forever.
-                log::warn!("stopped reading {}: {error}", self.path);
-                break;
+                // No record was consumed: the file itself cannot be read, as when a
+                // gzip stream is cut short. Fail once rather than on the same bytes
+                // forever.
+                self.is_done = true;
+                return Some(Err(Error::UnreadableFile {
+                    path: self.path.clone(),
+                    reason,
+                }));
             }
             log::warn!(
-                "skipped record {number} of {}: cosmolkit could not read it ({error})",
-                self.path
+                "skipped record {number} of {}: cosmolkit could not read it ({reason})",
+                self.path.display()
             );
         }
         self.is_done = true;
@@ -473,3 +531,5 @@ impl<R: BufRead> Iterator for MoleculeRecords<R> {
         None
     }
 }
+
+impl<R: BufRead> FusedIterator for MoleculeRecords<R> {}

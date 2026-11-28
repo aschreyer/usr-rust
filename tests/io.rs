@@ -104,6 +104,18 @@ const NOT_MOMENTS: &str = "not a moments CSV: the header must be Title,Conformer
     "HEADER\nmol,0,1,2\n",
     "line 2 of the moments CSV has 4 fields, not 14".to_owned()
 )]
+#[case::crlf_row(
+    "HEADER\r\nmol,0,1,2\r\n",
+    "line 2 of the moments CSV has 4 fields, not 14".to_owned()
+)]
+#[case::crlf_row_after_a_blank_line(
+    "HEADER\r\n\r\nmol,0,1,2\r\n",
+    "line 3 of the moments CSV has 4 fields, not 14".to_owned()
+)]
+#[case::row_after_a_blank_line(
+    "HEADER\n\nmol,0,1,2\n",
+    "line 3 of the moments CSV has 4 fields, not 14".to_owned()
+)]
 #[case::short_usrcat_row(
     &format!("{}\nmol,0,{}\n", make_moment_header(24).unwrap().join(","), ["1"; 12].join(",")),
     "line 2 of the moments CSV has 14 fields, not 26".to_owned()
@@ -199,7 +211,7 @@ mod sd_files {
     fn read_titles(path: &Path) -> Vec<String> {
         read_molecules(path, true)
             .unwrap()
-            .map(|mol| get_title(&mol))
+            .map(|mol| get_title(&mol.unwrap()))
             .collect()
     }
 
@@ -207,7 +219,8 @@ mod sd_files {
     fn the_molecules_of_an_sd_file_are_read_in_order() {
         let mols: Vec<_> = read_molecules(locate_data("drugs-3d.sdf"), true)
             .unwrap()
-            .collect();
+            .collect::<Result<_, _>>()
+            .unwrap();
 
         assert_eq!(
             mols.iter().map(get_title).collect::<Vec<_>>()[..2],
@@ -222,6 +235,7 @@ mod sd_files {
         let first = read_molecules(locate_data("drugs-3d.sdf"), false)
             .unwrap()
             .next()
+            .unwrap()
             .unwrap();
 
         assert_eq!(first.num_atoms(), 21);
@@ -314,7 +328,8 @@ mod sd_files {
     fn a_2d_file_gives_one_flat_conformer_per_record() {
         let mols: Vec<_> = read_molecules(locate_data("chembl26-oral-approved.sdf"), true)
             .unwrap()
-            .collect();
+            .collect::<Result<_, _>>()
+            .unwrap();
 
         assert_eq!(mols.len(), 983);
         assert_eq!(get_title(&mols[0]), "CHEMBL2336071");
@@ -323,24 +338,39 @@ mod sd_files {
         assert!(coords.iter().all(|point| point[2] == 0.0));
     }
 
-    /// New in the port: a file that stops being gzip part-way ends the reading with a
-    /// warning instead of failing on the same bytes forever.
+    /// New in the port: a gzip file cut short yields the molecules before the cut,
+    /// then one error, and ends, rather than failing on the same bytes forever.
+    /// Python's `gzip` raises `EOFError` here; a short file must not pass for a
+    /// complete one.
     #[test]
-    fn a_corrupt_gzip_file_stops_with_a_warning() {
+    fn a_truncated_gzip_file_ends_with_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("broken.sdf.gz");
-        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        let text = std::fs::read(locate_data("drugs-3d.sdf")).unwrap();
-        std::io::Write::write_all(&mut encoder, &text).unwrap();
-        let mut bytes = encoder.finish().unwrap();
-        let middle = bytes.len() / 2;
-        bytes[middle..].fill(0xff);
-        std::fs::write(&path, bytes).unwrap();
+        let path = super::common::write_truncated_gzip(dir.path());
 
-        let (titles, warnings) = capture_warnings(|| read_titles(&path));
+        let (items, warnings) =
+            capture_warnings(|| read_molecules(&path, true).unwrap().collect::<Vec<_>>());
 
-        assert!(titles.len() < 6);
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(warnings[0].starts_with("stopped reading"), "{warnings:?}");
+        let (last, read) = items.split_last().unwrap();
+        assert!(read.iter().all(Result::is_ok));
+        assert!(read.len() < 6);
+        let message = last.as_ref().unwrap_err().to_string();
+        let prefix = format!("cannot read molecules from {}: ", path.display());
+        assert!(message.starts_with(&prefix), "{message}");
+        assert_eq!(warnings, Vec::<String>::new());
+    }
+
+    /// New in the port: the table functions stop at the error item.
+    #[test]
+    fn a_table_of_a_truncated_gzip_file_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = super::common::write_truncated_gzip(dir.path());
+        let mols = read_molecules(&path, true).unwrap();
+
+        let error = get_usr_moment_table(mols, &MomentOptions::default()).unwrap_err();
+
+        assert!(
+            matches!(error, usr::Error::UnreadableFile { .. }),
+            "{error}"
+        );
     }
 }

@@ -185,6 +185,25 @@ fn generate_refuses_a_file_that_is_not_an_sd_file() {
     );
 }
 
+/// New in the port: a gzip file cut short is an error, not a short database. Python
+/// fails here too, with `EOFError`.
+#[test]
+fn generate_refuses_a_truncated_gzip_file() {
+    let dir = TempDir::new().unwrap();
+    let path = common::write_truncated_gzip(dir.path());
+    let out = dir.path().join("out.csv");
+
+    let outcome = run(
+        "usr",
+        &[Path::new("generate"), &path, Path::new("-o"), &out],
+    );
+
+    assert_eq!(outcome.code, 2);
+    let prefix = format!("error: cannot read molecules from {}: ", path.display());
+    assert!(outcome.stderr.starts_with(&prefix), "{}", outcome.stderr);
+    assert!(!out.exists());
+}
+
 #[test]
 fn generate_refuses_a_missing_file() {
     let dir = TempDir::new().unwrap();

@@ -12,10 +12,18 @@
 //! `#[non_exhaustive]`, so adding a variant later is not a breaking change: callers
 //! that `match` must keep a `_` arm. [`thiserror`] derives `Display` and
 //! `std::error::Error` from the `#[error(...)]` attributes; the messages follow the
-//! Python package's, so the two report a mistake in the same words.
+//! Python package's, so the two report a mistake in the same words. `Error` is
+//! `Send + Sync + 'static`, so it can cross threads and sit in a `Box<dyn Error>`.
 
 use std::fmt;
 use std::path::PathBuf;
+
+/// Any error, boxed, as cosmolkit's errors are carried inside [`Error`].
+///
+/// The field that holds one is named `reason`, not `source`: its text is part of the
+/// variant's message, and thiserror would also report a `source` field as the cause,
+/// so a reporter that prints the cause chain would print it twice.
+pub type BoxedError = Box<dyn std::error::Error + Send + Sync>;
 
 /// A specialised [`Result`](std::result::Result) whose error is [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -227,12 +235,21 @@ pub enum Error {
     },
 
     /// The chemistry toolkit failed on a molecule.
-    #[error("{context}: {source}")]
+    #[error("{context}: {reason}")]
     Chemistry {
         /// What was being done.
         context: &'static str,
         /// The toolkit's error.
-        source: Box<dyn std::error::Error + Send + Sync>,
+        reason: BoxedError,
+    },
+
+    /// An SD file that stops being readable part-way, such as a truncated gzip file.
+    #[error("cannot read molecules from {}: {reason}", .path.display())]
+    UnreadableFile {
+        /// The path of the file.
+        path: PathBuf,
+        /// The toolkit's error.
+        reason: BoxedError,
     },
 }
 
@@ -274,3 +291,10 @@ impl fmt::Display for FloatList<'_> {
         formatter.write_str("]")
     }
 }
+
+/// `Error` must stay usable across threads and in boxed errors; this fails to compile
+/// if a variant breaks that.
+const _: () = {
+    const fn require_send_sync<T: Send + Sync + 'static>() {}
+    require_send_sync::<Error>();
+};

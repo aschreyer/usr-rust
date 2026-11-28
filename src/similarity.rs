@@ -80,6 +80,24 @@ impl Weights {
         Ok(Self(vec![1.0; count_blocks(num_moments)?]))
     }
 
+    /// Check that there is one weight per block of `num_moments` moments.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnweightableMoments`] if `num_moments` is not a positive multiple of
+    /// [`NUM_MOMENTS`], and [`Error::WeightCount`] if the weights number otherwise.
+    pub(crate) fn check_width(&self, num_moments: usize) -> Result<()> {
+        let blocks = count_blocks(num_moments)?;
+        if self.len() != blocks {
+            return Err(Error::WeightCount {
+                expected: blocks,
+                actual: self.len(),
+            });
+        }
+
+        Ok(())
+    }
+
     /// Return the weights, one per block.
     #[must_use]
     pub fn as_slice(&self) -> &[f64] {
@@ -144,8 +162,10 @@ pub fn calc_usr_sim(a: &[f64], b: &[f64]) -> Result<f64> {
 ///
 /// # Errors
 ///
-/// [`Error::MomentLengths`] if the sets differ in length or are empty, and
-/// [`Error::WeightCount`] unless `weights` holds one weight per block of the sets.
+/// [`Error::MomentLengths`] if the sets differ in length or are empty;
+/// [`Error::UnweightableMoments`] if their length is not a multiple of
+/// [`NUM_MOMENTS`]; and [`Error::WeightCount`] unless `weights` holds one weight per
+/// block of the sets.
 ///
 /// # Examples
 ///
@@ -163,12 +183,7 @@ pub fn calc_usr_sim(a: &[f64], b: &[f64]) -> Result<f64> {
 /// ```
 pub fn calc_usrcat_sim(a: &[f64], b: &[f64], weights: &Weights) -> Result<f64> {
     check_lengths(a, b, "USRCAT")?;
-    if weights.len() * NUM_MOMENTS != a.len() {
-        return Err(Error::WeightCount {
-            expected: count_blocks(a.len())?,
-            actual: weights.len(),
-        });
-    }
+    weights.check_width(a.len())?;
 
     Ok(calc_weighted_sim(a, b, weights.as_slice()))
 }

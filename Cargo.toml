@@ -43,7 +43,7 @@ assert_cmd = "2.2.2"
 cosmolkit = { version = "0.6", default-features = false, features = ["core", "search", "conformer"] }
 flate2 = "1.1.11"
 predicates = "3.1.4"
-rand = "0.10.4"
+rand = { version = "0.10.4", default-features = false, features = ["std_rng"] }
 rstest = "0.29.0"
 tempfile = "3.27.0"
 

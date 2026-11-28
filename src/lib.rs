@@ -4,6 +4,9 @@
 #[cfg(feature = "cosmolkit")]
 #[cfg_attr(docsrs, doc(cfg(feature = "cosmolkit")))]
 pub mod chem;
+#[cfg(feature = "cli")]
+#[doc(hidden)]
+pub mod cli;
 pub mod error;
 pub mod io;
 #[cfg(feature = "cosmolkit")]

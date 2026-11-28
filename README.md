@@ -314,8 +314,8 @@ design decisions in Rust terms: why a conformer is a `&[[f64; 3]]`, why
 
 The crate ports `rd-usr` 1.1.0 and keeps what it computes: the same moments, the
 same scores, the same CSV formats and the same command lines. Every Python test has
-a Rust counterpart or a stated reason why the Rust types make it unnecessary; see
-the header comment of each file in `tests/`. `tests/reference.rs` compares this
+a Rust counterpart or a stated reason why the Rust types make it unnecessary:
+[`tests/PORTING.md`](tests/PORTING.md) maps all 126. `tests/reference.rs` compares this
 crate's moments and rankings with fixtures the Python package wrote
 (`tools/make_reference.py`): the six 3D drugs, three conformers of aspirin and the
 983 ChEMBL records, within a relative 1e-9 and an absolute 1e-5.

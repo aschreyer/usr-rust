@@ -1,0 +1,381 @@
+//! Moments of molecules, and reading molecules from SD files.
+//!
+//! [`get_usr_moments`] and [`get_usrcat_moments`] compute the moments of every
+//! conformer of one cosmolkit [`Molecule`]; [`get_usr_moment_table`] and
+//! [`get_usrcat_moment_table`] those of many molecules, as a [`MomentTable`] whose rows
+//! name their molecule and conformer. [`read_molecules`] reads an SD file, plain or
+//! gzipped. The functions call the `moments` module for the numbers and the `chem`
+//! module for the USRCAT atom types.
+//!
+//! # Design
+//!
+//! - **Options struct instead of keyword arguments.** [`MomentOptions`] implements
+//!   `Default`, so a caller names only what differs:
+//!   `MomentOptions { explicit_h: true, ..Default::default() }`.
+//! - **[`Typing`] instead of two optional arguments.** The Python function takes
+//!   `subsets=` or `smarts=` and refuses both at once at run time; an `enum` with one
+//!   variant per choice makes "both" impossible to write.
+//! - **Generic inputs.** The table functions take any `IntoIterator` whose items
+//!   borrow as a [`Molecule`] (`Borrow<Molecule>`), so a `Vec<Molecule>`, a slice of
+//!   references or the lazy iterator of [`read_molecules`] all work, and each molecule
+//!   is read once.
+//! - **`Result<impl Iterator>` for reading.** [`read_molecules`] checks the path and
+//!   opens the file when called, so those errors surface at once; records are read
+//!   lazily. A plain file and a gzipped one are different reader types, so both are
+//!   boxed as one trait object, `Box<dyn BufRead>`.
+//! - **Logging through the [`log`] facade.** A skipped molecule or record is a
+//!   `log::warn!`; nothing is printed until the application installs a logger, as the
+//!   `usr` and `usrcat` command lines do.
+
+use std::borrow::{Borrow, Cow};
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+
+use cosmolkit::{Molecule, PropertyValue, SdfCoordinateMode, SdfReadParams, SdfRecordStream};
+
+use crate::chem::{
+    AtomTypes, get_pharmacophore_subsets, get_usrcat_atom_types, has_hydrogens, remove_hydrogens,
+};
+use crate::error::{Error, Result};
+use crate::moments::{
+    AtomSubsets, MomentTable, NUM_MOMENTS, calc_usr_moments, calc_usrcat_moments,
+};
+
+/// How the table functions treat hydrogen atoms and name molecules.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MomentOptions {
+    /// Whether the coordinates of explicit hydrogen atoms count. Default `false`,
+    /// which removes them first. Atom types ignore explicit hydrogen atoms either way.
+    pub explicit_h: bool,
+    /// The molecule property, such as an SD data field, that holds the name of a
+    /// molecule. Default `None`, the title line of an SD record.
+    pub title_tag: Option<String>,
+}
+
+/// How [`get_usrcat_moments`] finds the atoms of each block after the first.
+#[derive(Clone, Copy, Debug)]
+pub enum Typing<'a> {
+    /// The four USRCAT atom types of [`USRCAT_SMARTS`](crate::chem::USRCAT_SMARTS).
+    Usrcat,
+    /// Atom types of compiled SMARTS of your own, one block each.
+    Smarts(&'a AtomTypes),
+    /// Atom indices of your own, one subset per block, indexed as
+    /// [`get_pharmacophore_subsets`] indexes them.
+    Subsets(&'a [Vec<usize>]),
+}
+
+/// Return `mol`, or `mol` without its hydrogen atoms unless `explicit_h`.
+fn prepare_molecule(mol: &Molecule, explicit_h: bool) -> Result<Cow<'_, Molecule>> {
+    if explicit_h || !has_hydrogens(mol) {
+        return Ok(Cow::Borrowed(mol));
+    }
+
+    Ok(Cow::Owned(remove_hydrogens(mol)?))
+}
+
+/// Return the USR moments of every conformer of `mol`, in conformer order.
+///
+/// With `explicit_h`, the coordinates of explicit hydrogen atoms count; without, they
+/// are removed first. A molecule without conformers gives no rows.
+///
+/// # Errors
+///
+/// [`Error::ZeroAtoms`] if the molecule has conformers but no atoms, and
+/// [`Error::Chemistry`] if cosmolkit cannot remove the hydrogen atoms.
+///
+/// # Examples
+///
+/// ```
+/// use usr::molecule::get_usr_moments;
+/// use usr::cosmolkit::Molecule;
+///
+/// let ethanol = Molecule::from_smiles("CCO").unwrap();
+/// assert!(get_usr_moments(&ethanol, false)?.is_empty());
+/// # Ok::<(), usr::Error>(())
+/// ```
+pub fn get_usr_moments(mol: &Molecule, explicit_h: bool) -> Result<Vec<[f64; NUM_MOMENTS]>> {
+    let target = prepare_molecule(mol, explicit_h)?;
+
+    target
+        .conformers_3d()
+        .iter()
+        .map(|conformer| calc_usr_moments(conformer.coordinates()))
+        .collect()
+}
+
+/// Return the USRCAT moments of every conformer of `mol`, in conformer order.
+///
+/// Each row holds `NUM_MOMENTS * (1 + blocks)` moments, 60 for [`Typing::Usrcat`].
+/// With `explicit_h`, the coordinates of explicit hydrogen atoms count; atom types
+/// ignore them either way. A molecule without conformers gives no rows.
+///
+/// # Errors
+///
+/// [`Error::SubsetIndexOutOfRange`] or [`Error::SubsetIndexRepeated`] if
+/// [`Typing::Subsets`] are invalid for the atoms of the molecule, even without
+/// conformers; [`Error::ZeroAtoms`] if the molecule has conformers but no atoms; and
+/// [`Error::Chemistry`] if cosmolkit fails.
+pub fn get_usrcat_moments(
+    mol: &Molecule,
+    explicit_h: bool,
+    typing: Typing<'_>,
+) -> Result<Vec<Vec<f64>>> {
+    let target = prepare_molecule(mol, explicit_h)?;
+    let subsets = match typing {
+        Typing::Usrcat => get_pharmacophore_subsets(&target, explicit_h, get_usrcat_atom_types())?,
+        Typing::Smarts(types) => get_pharmacophore_subsets(&target, explicit_h, types)?,
+        Typing::Subsets(subsets) => subsets.to_vec(),
+    };
+    let subsets = AtomSubsets::new(subsets, target.num_atoms())?;
+
+    target
+        .conformers_3d()
+        .iter()
+        .map(|conformer| calc_usrcat_moments(conformer.coordinates(), &subsets))
+        .collect()
+}
+
+/// Return the USR moments of every conformer of every molecule.
+///
+/// A molecule whose title is missing or empty is named `Mol-<n>`, where `n` counts the
+/// molecules given, from 1. A molecule without atoms or without conformers adds no
+/// row, and a warning names it.
+///
+/// # Errors
+///
+/// [`Error::Chemistry`] if cosmolkit cannot remove the hydrogen atoms of a molecule.
+///
+/// # Examples
+///
+/// ```no_run
+/// use usr::molecule::{MomentOptions, get_usr_moment_table, read_molecules};
+///
+/// let mols = read_molecules("drugs.sdf", true)?;
+/// let table = get_usr_moment_table(mols, &MomentOptions::default())?;
+/// println!("{} conformers", table.len());
+/// # Ok::<(), usr::Error>(())
+/// ```
+pub fn get_usr_moment_table<I>(mols: I, options: &MomentOptions) -> Result<MomentTable>
+where
+    I: IntoIterator,
+    I::Item: Borrow<Molecule>,
+{
+    build_moment_table(mols, options, "USR", NUM_MOMENTS, |mol| {
+        get_usr_moments(mol, options.explicit_h)
+    })
+}
+
+/// Return the USRCAT moments of every conformer of every molecule, typed with `types`.
+///
+/// Pass [`get_usrcat_atom_types`] for the 60 USRCAT moments, or the
+/// [`compile_smarts`](crate::chem::compile_smarts) of your own SMARTS: a SMARTS is
+/// then checked before any molecule is read, since `types` exists only if it parsed.
+/// Molecules are named, and skipped with a warning, as [`get_usr_moment_table`] names
+/// and skips them.
+///
+/// # Errors
+///
+/// [`Error::Chemistry`] if cosmolkit fails on a molecule.
+pub fn get_usrcat_moment_table<I>(
+    mols: I,
+    options: &MomentOptions,
+    types: &AtomTypes,
+) -> Result<MomentTable>
+where
+    I: IntoIterator,
+    I::Item: Borrow<Molecule>,
+{
+    let width = NUM_MOMENTS * (1 + types.len());
+    build_moment_table(mols, options, "USRCAT", width, |mol| {
+        get_usrcat_moments(mol, options.explicit_h, Typing::Smarts(types))
+    })
+}
+
+/// Return a table of `calc_moments` of every conformer of every molecule.
+///
+/// A molecule without atoms or without conformers adds no row, and a warning names it.
+/// `descriptor` names the moments in the log.
+fn build_moment_table<I, R>(
+    mols: I,
+    options: &MomentOptions,
+    descriptor: &str,
+    width: usize,
+    mut calc_moments: impl FnMut(&Molecule) -> Result<Vec<R>>,
+) -> Result<MomentTable>
+where
+    I: IntoIterator,
+    I::Item: Borrow<Molecule>,
+    R: AsRef<[f64]>,
+{
+    let mut table = MomentTable::new(width)?;
+    for (number, mol) in (1..).zip(mols) {
+        let mol = mol.borrow();
+        let title = get_title(mol, options.title_tag.as_deref(), number);
+        if mol.num_atoms() == 0 {
+            log::warn!("skipped molecule {number} ({title}): it has no atoms");
+            continue;
+        }
+        if mol.conformers_3d().is_empty() {
+            log::warn!("skipped molecule {number} ({title}): it has no conformers");
+            continue;
+        }
+        let rows = calc_moments(mol)?;
+        for (conformer, moments) in mol.conformers_3d().iter().zip(&rows) {
+            table.push_row(title.as_str(), conformer.id(), moments.as_ref())?;
+        }
+    }
+    log::info!(
+        "calculated {descriptor} moments for {} conformers",
+        table.len()
+    );
+
+    Ok(table)
+}
+
+/// Return the title of `mol` from the property `title_tag`, or from the SD title line
+/// if `None`; `Mol-<number>` if it is missing or empty.
+fn get_title(mol: &Molecule, title_tag: Option<&str>, number: usize) -> String {
+    let title = match title_tag {
+        None => mol
+            .properties()
+            .name()
+            .map(|text| String::from_utf8_lossy(text.as_ref()).into_owned()),
+        Some(tag) => mol.property(tag).and_then(convert_property_to_text),
+    };
+
+    title
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| format!("Mol-{number}"))
+}
+
+/// Return a scalar property as text, as RDKit's `GetProp` converts it; `None` for a
+/// list.
+fn convert_property_to_text(value: &PropertyValue) -> Option<String> {
+    match value {
+        PropertyValue::String(text) => Some(String::from_utf8_lossy(text.as_ref()).into_owned()),
+        PropertyValue::Int(number) => Some(number.to_string()),
+        PropertyValue::UInt(number) => Some(number.to_string()),
+        PropertyValue::Double(number) => Some(number.to_string()),
+        PropertyValue::Bool(flag) => Some(flag.to_string()),
+        _ => None,
+    }
+}
+
+/// Return an iterator over the molecules of an SD file, in file order.
+///
+/// A name ending in `.gz` is read as gzip. Molecules are sanitised, and with
+/// `remove_hs` their explicit hydrogen atoms are removed as each record is read. Every
+/// record gets a 3D conformer: a 2D record's has z = 0, as RDKit reads it. A record
+/// that cosmolkit cannot read is skipped, and a warning names its position in the
+/// file.
+///
+/// # Errors
+///
+/// [`Error::NoSuchFile`] if `path` is not a file, [`Error::NotSdFile`] if its name does
+/// not end in `.sdf` or `.sdf.gz` (in any case), and [`Error::Io`] if it cannot be
+/// opened. All are returned by this call, before any record is read.
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "the name is lower-cased first"
+)]
+pub fn read_molecules(
+    path: impl AsRef<Path>,
+    remove_hs: bool,
+) -> Result<impl Iterator<Item = Molecule>> {
+    let path = path.as_ref();
+    if !path.is_file() {
+        return Err(Error::NoSuchFile {
+            path: path.to_owned(),
+        });
+    }
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if !(name.ends_with(".sdf") || name.ends_with(".sdf.gz")) {
+        return Err(Error::NotSdFile {
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+        });
+    }
+
+    log::debug!("reading molecules from {}", path.display());
+    let file = File::open(path)?;
+    let reader: Box<dyn BufRead> = if name.ends_with(".gz") {
+        Box::new(BufReader::new(flate2::read::MultiGzDecoder::new(file)))
+    } else {
+        Box::new(BufReader::new(file))
+    };
+    // Not `SdfCoordinateMode::Require3D`: on a flat layout it perceives a sulfonyl
+    // sulfur as sp3d2 rather than RDKit's sp3, which changes its USRCAT type.
+    // `lift_to_3d` adds the flat conformer instead, after perception.
+    let params = SdfReadParams {
+        remove_hs,
+        coordinate_mode: SdfCoordinateMode::Preserve,
+        ..Default::default()
+    };
+
+    Ok(MoleculeRecords {
+        records: SdfRecordStream::with_params(reader, params),
+        path: path.display().to_string(),
+        is_done: false,
+    })
+}
+
+/// Return `mol` with a 3D conformer: as it is if it has one, else with its 2D layout
+/// at z = 0, as RDKit reads a 2D record; a record without coordinates has a 2D layout
+/// of zeros.
+fn lift_to_3d(mol: &Molecule) -> Result<Molecule, cosmolkit::OperationError> {
+    match mol.coordinates_2d() {
+        Some(layout) if mol.conformers_3d().is_empty() => {
+            mol.with_added_3d_conformer(layout.iter().map(|&[x, y]| [x, y, 0.0]).collect())
+        }
+        _ => Ok(mol.clone()),
+    }
+}
+
+/// The molecules of an SD file; see [`read_molecules`].
+struct MoleculeRecords<R> {
+    records: SdfRecordStream<R>,
+    path: String,
+    is_done: bool,
+}
+
+impl<R: BufRead> Iterator for MoleculeRecords<R> {
+    type Item = Molecule;
+
+    fn next(&mut self) -> Option<Molecule> {
+        while !self.is_done {
+            let consumed = self.records.records_consumed();
+            let error: Box<dyn std::error::Error> = match self.records.next_record() {
+                Ok(None) => break,
+                Ok(Some(record)) => match record.molecule() {
+                    Ok(mol) => match lift_to_3d(mol) {
+                        Ok(mol) => return Some(mol),
+                        Err(error) => error.into(),
+                    },
+                    Err(error) => error.into(),
+                },
+                Err(error) => Box::new(error),
+            };
+            let number = self.records.records_consumed();
+            if number == consumed {
+                // No record was consumed, as when the file itself cannot be read:
+                // stop rather than fail on the same bytes forever.
+                log::warn!("stopped reading {}: {error}", self.path);
+                break;
+            }
+            log::warn!(
+                "skipped record {number} of {}: cosmolkit could not read it ({error})",
+                self.path
+            );
+        }
+        self.is_done = true;
+
+        None
+    }
+}

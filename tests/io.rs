@@ -180,3 +180,167 @@ fn an_empty_usrcat_csv_reads_as_an_empty_table_of_sixty_moments() {
     assert!(table.is_empty());
     assert_eq!(table.width(), 60);
 }
+
+/// Reading SD files, which needs the chemistry of the `cosmolkit` feature.
+#[cfg(feature = "cosmolkit")]
+mod sd_files {
+    use std::path::Path;
+
+    use rstest::rstest;
+    use usr::cosmolkit::Molecule;
+    use usr::molecule::{MomentOptions, get_usr_moment_table, read_molecules};
+
+    use super::common::{DRUG_NAMES, capture_warnings, locate_data, write_sdf_with_a_bad_record};
+
+    fn get_title(mol: &Molecule) -> String {
+        String::from_utf8_lossy(mol.properties().name().unwrap().as_ref()).into_owned()
+    }
+
+    fn read_titles(path: &Path) -> Vec<String> {
+        read_molecules(path, true)
+            .unwrap()
+            .map(|mol| get_title(&mol))
+            .collect()
+    }
+
+    #[test]
+    fn the_molecules_of_an_sd_file_are_read_in_order() {
+        let mols: Vec<_> = read_molecules(locate_data("drugs-3d.sdf"), true)
+            .unwrap()
+            .collect();
+
+        assert_eq!(
+            mols.iter().map(get_title).collect::<Vec<_>>()[..2],
+            ["aspirin", "caffeine"]
+        );
+        assert_eq!(mols.len(), 6);
+        assert_eq!(mols[0].num_atoms(), 13);
+    }
+
+    #[test]
+    fn hydrogen_atoms_are_kept_on_request() {
+        let first = read_molecules(locate_data("drugs-3d.sdf"), false)
+            .unwrap()
+            .next()
+            .unwrap();
+
+        assert_eq!(first.num_atoms(), 21);
+    }
+
+    #[test]
+    fn an_sd_file_name_is_matched_without_regard_to_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("DRUGS.SDF");
+        std::fs::copy(locate_data("drugs-3d.sdf"), &path).unwrap();
+
+        assert_eq!(read_titles(&path).len(), 6);
+    }
+
+    /// The Python test compares Mol blocks; with no Mol block writer needed here, the
+    /// moments and titles stand in for them.
+    #[test]
+    fn a_gzipped_sd_file_reads_as_the_plain_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let gzipped = dir.path().join("drugs.sdf.gz");
+        let plain = locate_data("drugs-3d.sdf");
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut encoder, &std::fs::read(&plain).unwrap()).unwrap();
+        std::fs::write(&gzipped, encoder.finish().unwrap()).unwrap();
+        let read_table = |path: &Path| {
+            let mols = read_molecules(path, true).unwrap();
+            get_usr_moment_table(mols, &MomentOptions::default()).unwrap()
+        };
+
+        assert_eq!(read_table(&gzipped), read_table(&plain));
+    }
+
+    #[test]
+    fn an_unreadable_record_is_skipped_with_a_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_sdf_with_a_bad_record(dir.path());
+
+        let (titles, warnings) = capture_warnings(|| read_titles(&path));
+
+        assert_eq!(titles, DRUG_NAMES);
+        assert_eq!(warnings.len(), 1);
+        let prefix = format!(
+            "skipped record 2 of {}: cosmolkit could not read it (",
+            path.display()
+        );
+        assert!(warnings[0].starts_with(&prefix), "{}", warnings[0]);
+        assert!(warnings[0].contains("valence"), "{}", warnings[0]);
+    }
+
+    /// The file holds SD records, so only the name check can refuse it.
+    #[rstest]
+    #[case("mols.mol2")]
+    #[case("mols.gz")]
+    #[case("mols")]
+    #[case("mols.sdf.csv")]
+    fn a_file_that_is_not_an_sd_file_is_refused_before_reading(#[case] name: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::copy(locate_data("drugs-3d.sdf"), &path).unwrap();
+
+        let error = read_molecules(&path, true).err().unwrap();
+
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "cannot read molecules from {name}: only SD files are supported, named \
+                 *.sdf or *.sdf.gz"
+            )
+        );
+    }
+
+    #[test]
+    fn a_missing_file_is_refused_before_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.sdf");
+
+        let error = read_molecules(&path, true).err().unwrap();
+
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "cannot read molecules from {}: no such file",
+                path.display()
+            )
+        );
+    }
+
+    /// New in the port: a 2D file gets a flat 3D conformer per record, as RDKit gives.
+    #[test]
+    fn a_2d_file_gives_one_flat_conformer_per_record() {
+        let mols: Vec<_> = read_molecules(locate_data("chembl26-oral-approved.sdf"), true)
+            .unwrap()
+            .collect();
+
+        assert_eq!(mols.len(), 983);
+        assert_eq!(get_title(&mols[0]), "CHEMBL2336071");
+        assert!(mols.iter().all(|mol| mol.conformers_3d().len() == 1));
+        let coords = mols[0].conformers_3d()[0].coordinates();
+        assert!(coords.iter().all(|point| point[2] == 0.0));
+    }
+
+    /// New in the port: a file that stops being gzip part-way ends the reading with a
+    /// warning instead of failing on the same bytes forever.
+    #[test]
+    fn a_corrupt_gzip_file_stops_with_a_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broken.sdf.gz");
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let text = std::fs::read(locate_data("drugs-3d.sdf")).unwrap();
+        std::io::Write::write_all(&mut encoder, &text).unwrap();
+        let mut bytes = encoder.finish().unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle..].fill(0xff);
+        std::fs::write(&path, bytes).unwrap();
+
+        let (titles, warnings) = capture_warnings(|| read_titles(&path));
+
+        assert!(titles.len() < 6);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with("stopped reading"), "{warnings:?}");
+    }
+}

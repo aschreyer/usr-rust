@@ -8,7 +8,7 @@
 //!   that pass a matrix or a scalar where a vector belongs: the arguments are slices
 //!   and a `Vec<f64>`, so those shapes do not compile;
 //! - `test_usrcat_similarity_agrees_with_rdkit` (3 cases) moves to `reference.rs`,
-//!   which compares the scores with the Python package's, checked against `RDKit`.
+//!   which compares the scores with the Python package's, checked against RDKit.
 
 mod common;
 

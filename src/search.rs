@@ -16,7 +16,7 @@
 //! - **Borrowed hits.** A [`Hit<'a>`](Hit) borrows its titles from the two tables:
 //!   no string is copied, and the borrow checker guarantees the tables outlive the
 //!   hits.
-//! - **Stable sort, NaN last.** `slice::sort_by` is stable, as `NumPy`'s
+//! - **Stable sort, NaN last.** `slice::sort_by` is stable, as NumPy's
 //!   `kind="stable"`, so equal scores keep their database order. `f64` is not `Ord`
 //!   because of NaN, so the comparison puts NaN last explicitly; `f64::total_cmp`
 //!   alone would sort NaN first in a descending order.

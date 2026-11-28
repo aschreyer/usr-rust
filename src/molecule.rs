@@ -86,12 +86,23 @@ fn prepare_molecule(mol: &Molecule, explicit_h: bool) -> Result<Cow<'_, Molecule
 ///
 /// # Examples
 ///
-/// ```
-/// use usr::molecule::get_usr_moments;
-/// use usr::cosmolkit::Molecule;
+/// Three seeded conformers of aspirin (embedding needs cosmolkit's `conformer`
+/// feature); a molecule from SMILES alone has no conformers:
 ///
-/// let ethanol = Molecule::from_smiles("CCO").unwrap();
-/// assert!(get_usr_moments(&ethanol, false)?.is_empty());
+/// ```
+/// use usr::cosmolkit::{EmbedParams, Molecule};
+/// use usr::molecule::get_usr_moments;
+///
+/// let aspirin = Molecule::from_smiles("CC(=O)Oc1ccccc1C(=O)O").unwrap();
+/// assert!(get_usr_moments(&aspirin, false)?.is_empty());
+///
+/// let mut params = EmbedParams::etkdg_v3();
+/// params.random_seed = 42;
+/// let embedded = aspirin
+///     .with_hydrogens()
+///     .and_then(|mol| mol.with_3d_conformers_with_params(3, &params))
+///     .unwrap();
+/// assert_eq!(get_usr_moments(&embedded, false)?.len(), 3);
 /// # Ok::<(), usr::Error>(())
 /// ```
 pub fn get_usr_moments(mol: &Molecule, explicit_h: bool) -> Result<Vec<[f64; NUM_MOMENTS]>> {
@@ -116,6 +127,32 @@ pub fn get_usr_moments(mol: &Molecule, explicit_h: bool) -> Result<Vec<[f64; NUM
 /// [`Typing::Subsets`] are invalid for the atoms of the molecule, even without
 /// conformers; [`Error::ZeroAtoms`] if the molecule has conformers but no atoms; and
 /// [`Error::Chemistry`] if cosmolkit fails.
+///
+/// # Examples
+///
+/// ```
+/// use usr::chem::compile_smarts;
+/// use usr::cosmolkit::{EmbedParams, Molecule};
+/// use usr::molecule::{Typing, get_usrcat_moments};
+///
+/// let mut params = EmbedParams::etkdg_v3();
+/// params.random_seed = 42;
+/// let aspirin = Molecule::from_smiles("CC(=O)Oc1ccccc1C(=O)O")
+///     .unwrap()
+///     .with_hydrogens()
+///     .unwrap()
+///     .with_3d_conformers_with_params(3, &params)
+///     .unwrap();
+///
+/// let moments = get_usrcat_moments(&aspirin, false, Typing::Usrcat)?;
+/// assert_eq!((moments.len(), moments[0].len()), (3, 60));
+///
+/// // One block of 12 per custom SMARTS, after the all-atom block.
+/// let oxygens = compile_smarts(&["[#8]"])?;
+/// let moments = get_usrcat_moments(&aspirin, false, Typing::Smarts(&oxygens))?;
+/// assert_eq!(moments[0].len(), 24);
+/// # Ok::<(), usr::Error>(())
+/// ```
 pub fn get_usrcat_moments(
     mol: &Molecule,
     explicit_h: bool,
@@ -148,6 +185,29 @@ pub fn get_usrcat_moments(
 ///
 /// # Examples
 ///
+/// A molecule without a title is named by its position:
+///
+/// ```
+/// use usr::cosmolkit::{EmbedParams, Molecule};
+/// use usr::molecule::{MomentOptions, get_usr_moment_table};
+///
+/// let mut params = EmbedParams::etkdg_v3();
+/// params.random_seed = 42;
+/// let aspirin = Molecule::from_smiles("CC(=O)Oc1ccccc1C(=O)O")
+///     .unwrap()
+///     .with_hydrogens()
+///     .unwrap()
+///     .with_3d_conformers_with_params(3, &params)
+///     .unwrap();
+///
+/// let table = get_usr_moment_table([&aspirin], &MomentOptions::default())?;
+/// assert_eq!(table.titles(), ["Mol-1", "Mol-1", "Mol-1"]);
+/// assert_eq!(table.conformers(), [0, 1, 2]);
+/// # Ok::<(), usr::Error>(())
+/// ```
+///
+/// From an SD file, hydrogen atoms removed as the records are read:
+///
 /// ```no_run
 /// use usr::molecule::{MomentOptions, get_usr_moment_table, read_molecules};
 ///
@@ -177,6 +237,29 @@ where
 /// # Errors
 ///
 /// [`Error::Chemistry`] if cosmolkit fails on a molecule.
+///
+/// # Examples
+///
+/// ```
+/// use usr::chem::get_usrcat_atom_types;
+/// use usr::cosmolkit::{EmbedParams, Molecule};
+/// use usr::molecule::{MomentOptions, get_usrcat_moment_table};
+///
+/// let mut params = EmbedParams::etkdg_v3();
+/// params.random_seed = 42;
+/// let aspirin = Molecule::from_smiles("CC(=O)Oc1ccccc1C(=O)O")
+///     .unwrap()
+///     .with_hydrogens()
+///     .unwrap()
+///     .with_3d_conformers_with_params(3, &params)
+///     .unwrap();
+///
+/// let options = MomentOptions::default();
+/// let table = get_usrcat_moment_table([&aspirin], &options, get_usrcat_atom_types())?;
+/// assert_eq!(table.conformers(), [0, 1, 2]);
+/// assert_eq!(table.width(), 60);
+/// # Ok::<(), usr::Error>(())
+/// ```
 pub fn get_usrcat_moment_table<I>(
     mols: I,
     options: &MomentOptions,
@@ -275,6 +358,17 @@ fn convert_property_to_text(value: &PropertyValue) -> Option<String> {
 /// [`Error::NoSuchFile`] if `path` is not a file, [`Error::NotSdFile`] if its name does
 /// not end in `.sdf` or `.sdf.gz` (in any case), and [`Error::Io`] if it cannot be
 /// opened. All are returned by this call, before any record is read.
+///
+/// # Examples
+///
+/// ```no_run
+/// use usr::molecule::read_molecules;
+///
+/// for mol in read_molecules("library.sdf.gz", true)? {
+///     println!("{} atoms", mol.num_atoms());
+/// }
+/// # Ok::<(), usr::Error>(())
+/// ```
 #[expect(
     clippy::case_sensitive_file_extension_comparisons,
     reason = "the name is lower-cased first"

@@ -19,8 +19,8 @@
 //!
 //! - **clap's derive API**: the structs below are the command line, and their doc
 //!   comments are its help text. `usr` and `usrcat` differ only in `--weights`, so
-//!   their parsers share [`GenerateArgs`] and [`SearchArgs`] and each binary converts
-//!   its own parse into one [`Command`].
+//!   their parsers share `GenerateArgs` and `SearchArgs` and each binary converts
+//!   its own parse into one `Command`.
 //! - **`main` returns [`ExitCode`]** rather than calling `std::process::exit`, so
 //!   destructors run and buffered output is flushed before the process ends.
 //! - **A closed pipe is an [`io::ErrorKind::BrokenPipe`] error.** Rust ignores the

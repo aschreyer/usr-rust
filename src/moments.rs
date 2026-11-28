@@ -161,32 +161,36 @@ impl CentralMoments {
 }
 
 /// Return the USR moments of all atoms of a conformer with at least one atom.
-fn calc_shape_block(coords: &[Point], points: &[Point; 4]) -> [f64; NUM_MOMENTS] {
-    let mut block = [0.0; NUM_MOMENTS];
-    for (chunk, point) in block.chunks_exact_mut(3).zip(points) {
-        let moments = CentralMoments::calc(coords.iter().copied(), point);
-        chunk.copy_from_slice(&moments.to_shape_moments());
-    }
+fn calc_shape_block(coords: &[Point], points: [Point; 4]) -> [f64; NUM_MOMENTS] {
+    let triples =
+        points.map(|point| CentralMoments::calc(coords.iter().copied(), &point).to_shape_moments());
 
-    block
+    flatten_block(triples)
 }
 
 /// Return the USRCAT moments of the atoms `subset` of a conformer: 12 zeros if empty.
 fn calc_feature_block(
     coords: &[Point],
     subset: &[usize],
-    points: &[Point; 4],
+    points: [Point; 4],
 ) -> [f64; NUM_MOMENTS] {
-    let mut block = [0.0; NUM_MOMENTS];
     if subset.is_empty() {
-        return block;
+        return [0.0; NUM_MOMENTS];
     }
-    for (chunk, point) in block.chunks_exact_mut(3).zip(points) {
+    let triples = points.map(|point| {
         let atoms = subset.iter().map(|&index| coords[index]);
-        chunk.copy_from_slice(&CentralMoments::calc(atoms, point).to_feature_moments());
-    }
+        CentralMoments::calc(atoms, &point).to_feature_moments()
+    });
 
-    block
+    flatten_block(triples)
+}
+
+/// Return the three moments of each of the four reference points, one after another.
+fn flatten_block(triples: [[f64; 3]; 4]) -> [f64; NUM_MOMENTS] {
+    triples
+        .as_flattened()
+        .try_into()
+        .expect("four times three moments are twelve")
 }
 
 /// Return the USR moments of one conformer.
@@ -224,7 +228,7 @@ pub fn calc_usr_moments(coords: &[Point]) -> Result<[f64; NUM_MOMENTS]> {
         return Err(Error::ZeroAtoms { descriptor: "USR" });
     }
 
-    Ok(calc_shape_block(coords, &find_reference_points(coords)))
+    Ok(calc_shape_block(coords, find_reference_points(coords)))
 }
 
 /// Return the USRCAT moments of one conformer.
@@ -272,9 +276,9 @@ pub fn calc_usrcat_moments(coords: &[Point], subsets: &AtomSubsets) -> Result<Ve
 
     let points = find_reference_points(coords);
     let mut moments = Vec::with_capacity(NUM_MOMENTS * (1 + subsets.len()));
-    moments.extend(calc_shape_block(coords, &points));
+    moments.extend(calc_shape_block(coords, points));
     for subset in subsets.iter() {
-        moments.extend(calc_feature_block(coords, subset, &points));
+        moments.extend(calc_feature_block(coords, subset, points));
     }
 
     Ok(moments)
@@ -408,7 +412,7 @@ impl MomentTable {
     ///
     /// [`Error::TableWidth`] unless `width` is a positive multiple of [`NUM_MOMENTS`].
     pub fn new(width: usize) -> Result<Self> {
-        if width == 0 || width % NUM_MOMENTS != 0 {
+        if width == 0 || !width.is_multiple_of(NUM_MOMENTS) {
             return Err(Error::TableWidth { width });
         }
 

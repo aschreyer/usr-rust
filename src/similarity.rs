@@ -102,7 +102,7 @@ impl Weights {
 
 /// Return the number of blocks of [`NUM_MOMENTS`] in `num_moments`.
 fn count_blocks(num_moments: usize) -> Result<usize> {
-    if num_moments == 0 || num_moments % NUM_MOMENTS != 0 {
+    if num_moments == 0 || !num_moments.is_multiple_of(NUM_MOMENTS) {
         return Err(Error::UnweightableMoments { num_moments });
     }
 
@@ -189,9 +189,11 @@ fn check_lengths(a: &[f64], b: &[f64], descriptor: &'static str) -> Result<()> {
 /// Return the USRCAT score of `a` and `b`, whose lengths are `weights.len()` blocks;
 /// the caller has checked them.
 pub(crate) fn calc_weighted_sim(a: &[f64], b: &[f64], weights: &[f64]) -> f64 {
-    let distance: f64 = a
-        .chunks_exact(NUM_MOMENTS)
-        .zip(b.chunks_exact(NUM_MOMENTS))
+    let (blocks_a, _) = a.as_chunks::<NUM_MOMENTS>();
+    let (blocks_b, _) = b.as_chunks::<NUM_MOMENTS>();
+    let distance: f64 = blocks_a
+        .iter()
+        .zip(blocks_b)
         .zip(weights)
         .map(|((block_a, block_b), weight)| {
             let total: f64 = block_a

@@ -2,7 +2,7 @@
 name = "usr"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 description = "Ultrafast Shape Recognition (USR and USRCAT): molecular shape moments and similarity search"
 license = "MIT"
 authors = ["Adrian Schreyer"]
@@ -70,3 +70,7 @@ cast_precision_loss = "allow"
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[[example]]
+name = "screen"
+required-features = ["cosmolkit"]

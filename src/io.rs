@@ -43,7 +43,7 @@ pub const HIT_HEADER: [&str; 5] = ["Query", "QueryConformer", "Title", "Conforme
 /// # Ok::<(), usr::Error>(())
 /// ```
 pub fn make_moment_header(num_moments: usize) -> Result<Vec<String>> {
-    if num_moments == 0 || num_moments % NUM_MOMENTS != 0 {
+    if num_moments == 0 || !num_moments.is_multiple_of(NUM_MOMENTS) {
         return Err(Error::HeaderWidth { num_moments });
     }
     let names = ["Title", "Conformer"].map(String::from);

@@ -37,6 +37,9 @@ cargo package --locked                                   # the crate as publishe
   label a `feat:` pull request `enhancement`, a `fix:` one `bug` and a `docs:` one
   `documentation`.
 - **Never push, tag or publish unless asked.**
+- **Changes reach `main` by pull request.** A ruleset requires the five CI checks
+  to pass; repository admins may bypass it, and agents running with the
+  maintainer's login must not. Push a branch and open a pull request instead.
 - **A measurement goes in the commit message**, never in a doc comment or a
   comment, where nothing keeps it true.
 
